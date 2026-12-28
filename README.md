@@ -26,8 +26,6 @@ pull request associated with that issue, following the contribution model you de
 - An available GitHub account.
 - [**GitHub CLI**](https://github.com/cli/cli) (version `2.0.0` or higher) configured and
 [authenticated](https://cli.github.com/manual/gh_auth_login) in your development environment.
-- **Bash**: Supports Linux, MacOS and Windows (for the latter, we recommend using
-[`WSL2`](https://learn.microsoft.com/en-us/windows/wsl/install)).
 
 ## Installation
 
@@ -38,6 +36,8 @@ You can **install** this extension just running this command from your terminal:
 ```sh
 gh extension install InditexTech/gh-sherpa
 ```
+
+GitHub CLI downloads the prebuilt release binary for your platform.
 
 ### Upgrade
 
@@ -141,6 +141,14 @@ When a branch already exists for the issue, Sherpa automatically reuses it in no
 
 Before developing any new feature or fix, please, check the [`CONTRIBUTING.md`](CONTRIBUTING.md) file. You will find
 there the steps to contribute along with development and testing guidelines.
+
+To run Sherpa from a local checkout, use `go run .` from the repository root. To test it as a GitHub CLI extension,
+build the executable in the repository root before installing it:
+
+```sh
+go build .
+gh extension install .
+```
 
 ## Security
 
