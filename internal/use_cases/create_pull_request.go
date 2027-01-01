@@ -192,9 +192,14 @@ func (cpr CreatePullRequest) Execute() (result CreatePullRequestResult, err erro
 	// the branch may not exist in the remote repository.
 	_ = cpr.fetchBranch(currentBranch)
 
-	if branchExists && branchConfirmed {
-		if err := cpr.Git.CheckoutBranch(currentBranch); err != nil {
-			return result, fmt.Errorf("could not switch to the branch because %w", err)
+	useExistingBranch := branchExists && branchConfirmed
+
+	// Only an existing branch can have pending commits: a new one starts at the base.
+	var hasPendingCommits bool
+	if useExistingBranch {
+		hasPendingCommits, err = cpr.hasPendingCommits(currentBranch)
+		if err != nil {
+			return result, err
 		}
 	} else {
 		currentBranch, err = cpr.BranchProvider.GetBranchName(issue, *repo)
@@ -207,6 +212,44 @@ func (cpr CreatePullRequest) Execute() (result CreatePullRequestResult, err erro
 		// remote repository.
 		_ = cpr.fetchBranch(currentBranch)
 
+		if cpr.Git.RemoteBranchExists(currentBranch) {
+			return result, ErrRemoteBranchAlreadyExists(currentBranch)
+		}
+		if cpr.Git.BranchExists(currentBranch) {
+			return result, fmt.Errorf("a local branch with the name %s already exists", currentBranch)
+		}
+	}
+
+	// Early exit for dry-run: report what would happen without touching the remote
+	// or creating a new branch.
+	if cpr.Cfg.DryRun {
+		result.BranchName = currentBranch
+		result.Draft = cpr.Cfg.DraftPR
+		if cpr.Cfg.OutputFormat == "json" {
+			jsonBytes, jsonErr := json.Marshal(result)
+			if jsonErr != nil {
+				return result, fmt.Errorf("failed to serialize dry-run result: %w", jsonErr)
+			}
+			fmt.Println(string(jsonBytes))
+		} else {
+			if !useExistingBranch {
+				fmt.Printf("[dry-run] Would create branch: %s from %s\n",
+					logging.PaintInfo(currentBranch), logging.PaintInfo(baseBranch))
+			}
+			if hasPendingCommits {
+				fmt.Printf("[dry-run] Would push pending commits from %s\n", logging.PaintInfo(currentBranch))
+			}
+			fmt.Printf("[dry-run] Would create PR from %s to %s\n",
+				logging.PaintInfo(currentBranch), logging.PaintInfo(baseBranch))
+		}
+		return result, nil
+	}
+
+	if useExistingBranch {
+		if err := cpr.Git.CheckoutBranch(currentBranch); err != nil {
+			return result, fmt.Errorf("could not switch to the branch because %w", err)
+		}
+	} else {
 		cancel, err := cpr.createBranch(currentBranch, baseBranch)
 		if err != nil {
 			return result, err
@@ -214,11 +257,6 @@ func (cpr CreatePullRequest) Execute() (result CreatePullRequestResult, err erro
 		if cancel {
 			return result, nil
 		}
-	}
-
-	hasPendingCommits, err := cpr.hasPendingCommits(currentBranch)
-	if err != nil {
-		return result, err
 	}
 
 	if hasPendingCommits {
@@ -236,23 +274,6 @@ func (cpr CreatePullRequest) Execute() (result CreatePullRequestResult, err erro
 				return result, nil
 			}
 		}
-	}
-
-	// Early exit for dry-run: report what would happen without touching the remote.
-	if cpr.Cfg.DryRun {
-		result.BranchName = currentBranch
-		result.Draft = cpr.Cfg.DraftPR
-		if cpr.Cfg.OutputFormat == "json" {
-			jsonBytes, jsonErr := json.Marshal(result)
-			if jsonErr != nil {
-				return result, fmt.Errorf("failed to serialize dry-run result: %w", jsonErr)
-			}
-			fmt.Println(string(jsonBytes))
-		} else {
-			fmt.Printf("[dry-run] Would create PR from %s to %s\n",
-				logging.PaintInfo(currentBranch), logging.PaintInfo(baseBranch))
-		}
-		return result, nil
 	}
 
 	if !hasPendingCommits && !cpr.Git.RemoteBranchExists(currentBranch) {
@@ -440,11 +461,6 @@ func (cpr *CreatePullRequest) fetchBranch(branch string) error {
 }
 
 func (cpr *CreatePullRequest) createBranch(branch string, baseBranch string) (cancel bool, err error) {
-	if cpr.Git.RemoteBranchExists(branch) {
-		err = ErrRemoteBranchAlreadyExists(branch)
-		return
-	}
-
 	if cpr.Cfg.OutputFormat != "json" {
 		fmt.Printf("\nA new pull request is going to be created from %s to %s branch\n",
 			logging.PaintInfo(branch), logging.PaintInfo(baseBranch))
