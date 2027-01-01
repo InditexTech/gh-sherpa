@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- [#213](https://github.com/InditexTech/gh-sherpa/issues/213) Stop `create-pr --dry-run` from creating or switching branches, and report the branch it would create
 - [#215](https://github.com/InditexTech/gh-sherpa/issues/215) Make `gh sherpa --version` report the release version tracked by GitHub CLI.
 
 ## [1.10.0] - 2026-11-24

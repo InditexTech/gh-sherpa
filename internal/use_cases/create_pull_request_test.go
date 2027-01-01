@@ -566,6 +566,126 @@ func (s *CreateGithubPullRequestExecutionTestSuite) TestCreatePullRequestExecuti
 	})
 }
 
+func (s *CreateGithubPullRequestExecutionTestSuite) TestCreatePullRequestDryRun() {
+	const branchName = "feature/GH-3-dry-run"
+
+	s.Run("should only report the plan if the branch does not exist", func() {
+		s.uc.Cfg.DryRun = true
+		s.uc.Cfg.IssueID = "3"
+		s.branchProvider.SetBranchName(branchName)
+
+		output := captureStdout(s.T(), func() {
+			result, err := s.uc.Execute()
+			s.NoError(err)
+			s.Equal(branchName, result.BranchName)
+		})
+
+		s.Contains(output, "Would create branch")
+		s.Contains(output, "Would create PR")
+		s.userInteractionProvider.AssertNotCalled(s.T(), "AskUserForConfirmation", mock.Anything, mock.Anything)
+		s.Equal("main", s.gitProvider.CurrentBranch)
+		s.False(s.gitProvider.BranchExists(branchName))
+		s.False(s.pullRequestProvider.HasPullRequestForBranch(branchName))
+	})
+
+	s.Run("should not switch to, commit on or push an existing branch", func() {
+		s.uc.Cfg.DryRun = true
+		s.uc.Cfg.IsInteractive = false
+		s.uc.Cfg.IssueID = "3"
+		s.gitProvider.AddLocalBranches(branchName)
+
+		output := captureStdout(s.T(), func() {
+			_, err := s.uc.Execute()
+			s.NoError(err)
+		})
+
+		s.NotContains(output, "Would create branch")
+		s.NotContains(output, "Would push pending commits")
+		s.Contains(output, "Would create PR")
+		s.Equal("main", s.gitProvider.CurrentBranch)
+		s.False(s.gitProvider.RemoteBranchExists(branchName))
+		s.Empty(s.gitProvider.CommitsToPush[branchName])
+		s.False(s.pullRequestProvider.HasPullRequestForBranch(branchName))
+	})
+
+	s.Run("should report the pending commits it would push", func() {
+		s.uc.Cfg.DryRun = true
+		s.uc.Cfg.IsInteractive = false
+		s.uc.Cfg.IssueID = "3"
+		s.gitProvider.AddLocalBranches(branchName)
+		s.gitProvider.CommitsToPush[branchName] = []string{"commit 1"}
+
+		output := captureStdout(s.T(), func() {
+			_, err := s.uc.Execute()
+			s.NoError(err)
+		})
+
+		s.Contains(output, "Would push pending commits")
+		s.False(s.gitProvider.RemoteBranchExists(branchName))
+	})
+
+	s.Run("should not commit nor push when using the current branch", func() {
+		s.uc.Cfg.DryRun = true
+		s.uc.Cfg.IsInteractive = false
+		s.gitProvider.AddLocalBranches(branchName)
+		s.gitProvider.CurrentBranch = branchName
+
+		output := captureStdout(s.T(), func() {
+			_, err := s.uc.Execute()
+			s.NoError(err)
+		})
+
+		s.NotContains(output, "Would create branch")
+		s.Contains(output, "Would create PR")
+		s.False(s.gitProvider.RemoteBranchExists(branchName))
+		s.Empty(s.gitProvider.CommitsToPush[branchName])
+		s.False(s.pullRequestProvider.HasPullRequestForBranch(branchName))
+	})
+
+	s.Run("should print only JSON when there are pending commits", func() {
+		s.uc.Cfg.DryRun = true
+		s.uc.Cfg.IsInteractive = false
+		s.uc.Cfg.OutputFormat = "json"
+		s.uc.Cfg.IssueID = "3"
+		s.gitProvider.AddLocalBranches(branchName)
+		s.gitProvider.CommitsToPush[branchName] = []string{"commit 1"}
+
+		output := captureStdout(s.T(), func() {
+			_, err := s.uc.Execute()
+			s.NoError(err)
+		})
+
+		s.JSONEq(`{"branch":"feature/GH-3-dry-run","pr_url":"","draft":true}`, output)
+	})
+
+	s.Run("should error if the remote branch already exists", func() {
+		s.uc.Cfg.DryRun = true
+		s.uc.Cfg.IsInteractive = false
+		s.uc.Cfg.IssueID = "3"
+
+		s.gitProvider.AddRemoteBranches("feature/custom-name")
+		s.branchProvider.SetBranchName("feature/custom-name")
+
+		_, err := s.uc.Execute()
+
+		s.ErrorContains(err, use_cases.ErrRemoteBranchAlreadyExists("feature/custom-name").Error())
+		s.False(s.gitProvider.BranchExists("feature/custom-name"))
+	})
+
+	s.Run("should error if the local branch to create already exists", func() {
+		s.uc.Cfg.DryRun = true
+		s.uc.Cfg.IsInteractive = false
+		s.uc.Cfg.IssueID = "3"
+
+		s.gitProvider.AddLocalBranches("feature/custom-name")
+		s.branchProvider.SetBranchName("feature/custom-name")
+
+		_, err := s.uc.Execute()
+
+		s.ErrorContains(err, "a local branch with the name feature/custom-name already exists")
+	})
+}
+
 func (s *CreateGithubPullRequestExecutionTestSuite) initializeUserInteractionProvider() *domainMocks.MockUserInteractionProvider {
 	userInteractionProvider := &domainMocks.MockUserInteractionProvider{}
 
